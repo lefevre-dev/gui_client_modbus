@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 import sys
-from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
+from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                               QHBoxLayout, QTableWidget, QTableWidgetItem, 
                               QPushButton, QLabel, QSpinBox, QLineEdit, QComboBox,
                               QMessageBox, QHeaderView, QGroupBox)
@@ -43,7 +43,7 @@ class ModbusGUI(QMainWindow):
         
         # IP Address
         connection_layout.addWidget(QLabel("Adresse IP:"))
-        self.ip_input = QLineEdit("10.0.0.2")
+        self.ip_input = QLineEdit("127.0.0.1")
         self.ip_input.setMaximumWidth(150)
         connection_layout.addWidget(self.ip_input)
         
@@ -54,6 +54,13 @@ class ModbusGUI(QMainWindow):
         self.port_input.setValue(502)
         self.port_input.setMaximumWidth(100)
         connection_layout.addWidget(self.port_input)
+
+        connection_layout.addWidget(QLabel("Unit/Slave:"))
+        self.unit_id_input = QSpinBox()
+        self.unit_id_input.setRange(0, 255)
+        self.unit_id_input.setValue(0)
+        self.unit_id_input.setMaximumWidth(100)
+        connection_layout.addWidget(self.unit_id_input)
         
         # Connect button
         self.connect_btn = QPushButton("Connecter")
@@ -95,6 +102,7 @@ class ModbusGUI(QMainWindow):
             "Coils (01)",
             "Discrete Inputs (02)"
         ])
+        self.register_type_combo.currentIndexChanged.connect(self.update_table_size)
         config_layout.addWidget(self.register_type_combo)
         
         config_layout.addStretch()
@@ -162,7 +170,7 @@ class ModbusGUI(QMainWindow):
                     raise Exception("L'adresse IP contient des caractères invalides")
                 
                 # Créer le client Modbus TCP
-                self.client = ModbusTcpClient(host=ip, port=port, timeout=3)
+                self.client = ModbusTcpClient(host=ip, port=port, timeout=10)
                 
                 if self.client.connect():
                     self.connected = True
@@ -173,12 +181,11 @@ class ModbusGUI(QMainWindow):
                     self.manual_refresh_btn.setEnabled(True)
                     self.ip_input.setEnabled(False)
                     self.port_input.setEnabled(False)
+                    self.unit_id_input.setEnabled(False)
                     
                     # Initialiser le tableau et lire les données
                     self.init_table()
                     self.refresh_data()
-                else:
-                    raise Exception("Échec de la connexion au serveur Modbus")
                     
             except Exception as e:
                 error_msg = str(e)
@@ -203,6 +210,7 @@ class ModbusGUI(QMainWindow):
             self.manual_refresh_btn.setEnabled(False)
             self.ip_input.setEnabled(True)
             self.port_input.setEnabled(True)
+            self.unit_id_input.setEnabled(True)
             self.table.setRowCount(0)
             
     def init_table(self):
@@ -252,30 +260,42 @@ class ModbusGUI(QMainWindow):
             start_addr = self.start_addr_input.value()
             count = self.count_input.value()
             reg_type_text = self.register_type_combo.currentText()
+            unit_id = self.unit_id_input.value()
+            
+            # Vérifier si le client est toujours connecté
+            if not self.client.is_socket_open():
+                if not self.client.connect():
+                    raise Exception("Connexion perdue avec le serveur Modbus")
+
+            def read_with_unit(method, *args, **kwargs):
+                try:
+                    return method(*args, slave=unit_id, **kwargs)
+                except TypeError:
+                    return method(*args, unit=unit_id, **kwargs)
             
             # Lire les registres selon le type
             if "Holding" in reg_type_text:
-                result = self.client.read_holding_registers(start_addr, count=count)
+                result = read_with_unit(self.client.read_holding_registers, start_addr, count=count)
                 if result.isError():
-                    raise Exception(f"Erreur de lecture: {result}")
+                    raise Exception(f"Erreur de lecture Holding Registers: {result}")
                 values = result.registers
                 
             elif "Input Registers" in reg_type_text:
-                result = self.client.read_input_registers(start_addr, count=count)
+                result = read_with_unit(self.client.read_input_registers, start_addr, count=count)
                 if result.isError():
-                    raise Exception(f"Erreur de lecture: {result}")
+                    raise Exception(f"Erreur de lecture Input Registers: {result}")
                 values = result.registers
                 
             elif "Coils" in reg_type_text:
-                result = self.client.read_coils(start_addr, count=count)
+                result = read_with_unit(self.client.read_coils, start_addr, count=count)
                 if result.isError():
-                    raise Exception(f"Erreur de lecture: {result}")
+                    raise Exception(f"Erreur de lecture Coils: {result}")
                 values = result.bits[:count]
                 
             elif "Discrete" in reg_type_text:
-                result = self.client.read_discrete_inputs(start_addr, count=count)
+                result = read_with_unit(self.client.read_discrete_inputs, start_addr, count=count)
                 if result.isError():
-                    raise Exception(f"Erreur de lecture: {result}")
+                    raise Exception(f"Erreur de lecture Discrete Inputs: {result}")
                 values = result.bits[:count]
             
             # Mettre à jour le tableau
@@ -305,7 +325,9 @@ class ModbusGUI(QMainWindow):
                     
         except Exception as e:
             QMessageBox.warning(self, "Erreur de lecture", 
-                              f"Erreur lors de la lecture des registres:\n{str(e)}")
+                              "Erreur lors de la lecture des registres:\n"
+                              f"Type={self.register_type_combo.currentText()} Start={self.start_addr_input.value()} Count={self.count_input.value()} Unit={self.unit_id_input.value()}\n"
+                              f"{type(e).__name__}: {str(e)}")
             
     def toggle_auto_refresh(self):
         """Active ou désactive le rafraîchissement automatique"""
