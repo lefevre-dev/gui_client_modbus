@@ -29,7 +29,7 @@ class ModbusGUI(QMainWindow):
         
     def init_ui(self):
         """Initialise l'interface utilisateur"""
-        self.setWindowTitle("Lecteur de Registres Modbus TCP (v1.0)")
+        self.setWindowTitle("Lecteur de Registres Modbus TCP (v1.1)")
         self.setGeometry(100, 100, 1000, 700)
         
         # Widget central
@@ -134,6 +134,46 @@ class ModbusGUI(QMainWindow):
         refresh_layout.addStretch()
         refresh_group.setLayout(refresh_layout)
         main_layout.addWidget(refresh_group)
+
+        self.write_group = QGroupBox("Écriture")
+        write_layout = QHBoxLayout()
+
+        write_layout.addWidget(QLabel("Type:"))
+        self.write_reg_type_combo = QComboBox()
+        self.write_reg_type_combo.addItems([
+            "Coils (01)"
+        ])
+        self.write_reg_type_combo.setEnabled(False)
+        write_layout.addWidget(self.write_reg_type_combo)
+
+        write_layout.addWidget(QLabel("Adresse:"))
+        self.write_addr_input = QSpinBox()
+        self.write_addr_input.setRange(0, 65535)
+        self.write_addr_input.setValue(0)
+        self.write_addr_input.setMaximumWidth(120)
+        write_layout.addWidget(self.write_addr_input)
+
+        write_layout.addWidget(QLabel("Valeur brute:"))
+        self.write_raw_value_input = QLineEdit("0")
+        self.write_raw_value_input.setMaximumWidth(180)
+        write_layout.addWidget(self.write_raw_value_input)
+
+        write_layout.addWidget(QLabel("Type valeur:"))
+        self.write_value_type_combo = QComboBox()
+        self.write_value_type_combo.addItems([
+            "Bool"
+        ])
+        self.write_value_type_combo.setEnabled(False)
+        write_layout.addWidget(self.write_value_type_combo)
+
+        self.write_btn = QPushButton("Écrire")
+        self.write_btn.clicked.connect(self.write_coil)
+        write_layout.addWidget(self.write_btn)
+
+        write_layout.addStretch()
+        self.write_group.setLayout(write_layout)
+        self.write_group.setEnabled(False)
+        main_layout.addWidget(self.write_group)
         
         # Tableau des registres
         self.table = QTableWidget()
@@ -179,6 +219,7 @@ class ModbusGUI(QMainWindow):
                     self.connect_btn.setText("Déconnecter")
                     self.auto_refresh_btn.setEnabled(True)
                     self.manual_refresh_btn.setEnabled(True)
+                    self.write_group.setEnabled(True)
                     self.ip_input.setEnabled(False)
                     self.port_input.setEnabled(False)
                     self.unit_id_input.setEnabled(False)
@@ -208,6 +249,7 @@ class ModbusGUI(QMainWindow):
             self.auto_refresh_btn.setEnabled(False)
             self.auto_refresh_btn.setText("Démarrer le rafraîchissement")
             self.manual_refresh_btn.setEnabled(False)
+            self.write_group.setEnabled(False)
             self.ip_input.setEnabled(True)
             self.port_input.setEnabled(True)
             self.unit_id_input.setEnabled(True)
@@ -344,6 +386,39 @@ class ModbusGUI(QMainWindow):
         if self.timer.isActive():
             interval = self.refresh_spinbox.value()
             self.timer.setInterval(interval)
+
+    def write_coil(self):
+        if not self.connected or not self.client:
+            return
+
+        try:
+            addr = self.write_addr_input.value()
+            unit_id = self.unit_id_input.value()
+            raw = self.write_raw_value_input.text().strip().lower()
+
+            if raw in {"1", "true", "vrai", "on", "yes"}:
+                value = True
+            elif raw in {"0", "false", "faux", "off", "no"}:
+                value = False
+            else:
+                raise Exception("Valeur booléenne invalide (ex: 0/1, true/false)")
+
+            if not self.client.is_socket_open():
+                if not self.client.connect():
+                    raise Exception("Connexion perdue avec le serveur Modbus")
+
+            try:
+                result = self.client.write_coil(addr, value, slave=unit_id)
+            except TypeError:
+                result = self.client.write_coil(addr, value, unit=unit_id)
+
+            if result.isError():
+                raise Exception(str(result))
+            self.refresh_data()
+        except Exception as e:
+            QMessageBox.warning(self, "Erreur d'écriture",
+                                f"Erreur lors de l'écriture:\nAdresse={self.write_addr_input.value()} Unit={self.unit_id_input.value()}\n"
+                                f"{type(e).__name__}: {str(e)}")
 
 
 def main():
